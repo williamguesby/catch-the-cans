@@ -2,8 +2,6 @@ const VIEW_WIDTH = 960;
 const VIEW_HEIGHT = 420;
 const LEVEL_WIDTH = 2780;
 const GROUND_Y = 340;
-const ROUND_LENGTH = 60;
-const CAN_MILESTONE = 10;
 const GRAVITY = 0.58;
 const MAX_RUN_SPEED = 5;
 const GROUND_ACCELERATION = 0.12;
@@ -15,17 +13,51 @@ const MAX_JUMPS = 2;
 const DOUBLE_TAP_MS = 300;
 const DASH_SPEED = 9;
 const DASH_DURATION = 12;
-const MAX_HEALTH = 3;
 const ENEMY_INVULNERABILITY = 90;
 const WATER_SHOT_SPEED = 8;
 const WATER_SHOT_RANGE = 360;
 const WATER_SHOT_COOLDOWN = 12;
+
+const DIFFICULTIES = {
+  easy: {
+    name: "Easy",
+    time: 90,
+    goal: 6,
+    health: 4,
+    enemySpeed: 0.75,
+    details: "Collect 6 cans in 90 seconds, with 4 hearts and slower critters.",
+  },
+  normal: {
+    name: "Normal",
+    time: 60,
+    goal: 10,
+    health: 3,
+    enemySpeed: 1,
+    details: "Collect 10 cans in 60 seconds, with 3 hearts and steady critters.",
+  },
+  hard: {
+    name: "Hard",
+    time: 45,
+    goal: 13,
+    health: 2,
+    enemySpeed: 1.35,
+    details: "Collect 13 cans in 45 seconds, with 2 hearts and faster critters.",
+  },
+};
+
+const milestones = [
+  { score: 5, message: "5 cans collected! Your clean-water journey is underway!" },
+  { score: 10, message: "10 cans collected! The village is closer!" },
+  { score: 15, message: "Every can collected! You found the whole supply!" },
+];
 
 const canvas = document.querySelector("#game-canvas");
 const context = canvas.getContext("2d");
 let pixelRatio = 1;
 const scoreOutput = document.querySelector("#score");
 const timerOutput = document.querySelector("#timer");
+const milestoneCount = document.querySelector("#milestone-count");
+const milestoneNote = document.querySelector("#milestone-note");
 const healthBar = document.querySelector("#health-bar");
 const healthCount = document.querySelector("#health-count");
 const waterBar = document.querySelector("#water-bar");
@@ -33,6 +65,11 @@ const waterCount = document.querySelector("#water-count");
 const message = document.querySelector("#message");
 const startButton = document.querySelector("#start-button");
 const resetButton = document.querySelector("#reset-button");
+const difficultySelect = document.querySelector("#difficulty-select");
+const difficultyDetails = document.querySelector("#difficulty-details");
+const levelStatus = document.querySelector("#level-status");
+const soundToggle = document.querySelector("#sound-toggle");
+const pickupFeedback = document.querySelector("#pickup-feedback");
 const confetti = document.querySelector("#confetti");
 const keys = new Set();
 const touchDirections = new Set();
@@ -91,26 +128,83 @@ let waterShots = [];
 let cameraX = 0;
 let cameraTargetX = 0;
 let score = 0;
-let health = MAX_HEALTH;
-let timeLeft = ROUND_LENGTH;
+let difficulty = DIFFICULTIES[difficultySelect.value];
+let health = difficulty.health;
+let timeLeft = difficulty.time;
 let timerInterval;
 let animationFrame;
 let previousFrame = 0;
 let elapsed = 0;
 let gameState = "ready";
 let lossCause = "time";
-let milestoneReached = false;
+let nextMilestoneIndex = 0;
 let checkpointX = 50;
 let platformDropFrames = 0;
 let invulnerabilityFrames = 0;
 let water = 0;
 let waterShotCooldown = 0;
+let audioContext;
+
+function updateDifficultyDisplay() {
+  difficultyDetails.textContent = difficulty.details;
+  levelStatus.textContent = `${difficulty.name.toUpperCase()} · ${score} / ${difficulty.goal} CANS`;
+}
+
+function updateMilestoneDisplay() {
+  const nextMilestone = milestones[nextMilestoneIndex];
+  milestoneCount.value = nextMilestone ? String(nextMilestone.score) : "Done";
+  milestoneNote.textContent = nextMilestone ? "cans collected" : "all milestones reached";
+}
+
+function showPickupFeedback(total) {
+  const notice = document.createElement("span");
+  notice.className = "pickup-notice";
+  notice.textContent = `Water can collected · ${total} ${total === 1 ? "can" : "cans"} total`;
+  pickupFeedback.replaceChildren(notice);
+  window.setTimeout(() => notice.remove(), 2200);
+}
+
+function playSound(eventName) {
+  if (!soundToggle.checked) return;
+
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextClass) return;
+  if (!audioContext) audioContext = new AudioContextClass();
+  if (audioContext.state === "suspended") void audioContext.resume();
+
+  const notes = {
+    start: [440, 660, 0.12, "triangle"],
+    collect: [660, 990, 0.12, "sine"],
+    milestone: [523, 784, 0.28, "triangle"],
+    splash: [440, 220, 0.16, "sine"],
+    hurt: [180, 90, 0.22, "sawtooth"],
+    win: [660, 1047, 0.42, "triangle"],
+    lose: [260, 130, 0.35, "sine"],
+  };
+  const note = notes[eventName];
+  if (!note) return;
+
+  const [startFrequency, endFrequency, duration, waveform] = note;
+  const oscillator = audioContext.createOscillator();
+  const gain = audioContext.createGain();
+  const startTime = audioContext.currentTime;
+  oscillator.type = waveform;
+  oscillator.frequency.setValueAtTime(startFrequency, startTime);
+  oscillator.frequency.exponentialRampToValueAtTime(endFrequency, startTime + duration);
+  gain.gain.setValueAtTime(0.0001, startTime);
+  gain.gain.exponentialRampToValueAtTime(0.12, startTime + 0.015);
+  gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+  oscillator.connect(gain);
+  gain.connect(audioContext.destination);
+  oscillator.start(startTime);
+  oscillator.stop(startTime + duration);
+}
 
 function resetLevel() {
   cans = canLocations.map(([x, y]) => ({ x, y, collected: false }));
   enemies = enemyPatrols.map((enemy) => ({ ...enemy, x: enemy.minX, direction: 1 }));
   waterShots = [];
-  health = MAX_HEALTH;
+  health = difficulty.health;
   updateHealthDisplay();
   water = 0;
   waterShotCooldown = 0;
@@ -133,9 +227,10 @@ function resetLevel() {
 }
 
 function updateHealthDisplay() {
+  healthBar.max = difficulty.health;
   healthBar.value = health;
-  healthBar.setAttribute("aria-label", `${health} of ${MAX_HEALTH} health`);
-  healthCount.value = `${health} / ${MAX_HEALTH}`;
+  healthBar.setAttribute("aria-label", `${health} of ${difficulty.health} health`);
+  healthCount.value = `${health} / ${difficulty.health}`;
 }
 
 function updateWaterDisplay() {
@@ -160,41 +255,166 @@ function roundRect(x, y, width, height, radius, fill) {
 }
 
 function drawCloud(x, y, scale = 1) {
-  context.fillStyle = "rgb(255 255 255 / 78%)";
+  context.fillStyle = "rgb(255 255 255 / 68%)";
   context.beginPath();
   context.ellipse(x, y, 34 * scale, 13 * scale, 0, 0, Math.PI * 2);
   context.ellipse(x - 20 * scale, y + 3 * scale, 18 * scale, 11 * scale, 0, 0, Math.PI * 2);
   context.ellipse(x + 16 * scale, y - 5 * scale, 21 * scale, 17 * scale, 0, 0, Math.PI * 2);
   context.fill();
+
+  context.fillStyle = "rgb(255 255 255 / 32%)";
+  context.beginPath();
+  context.ellipse(x - 5 * scale, y - 8 * scale, 19 * scale, 7 * scale, 0, 0, Math.PI * 2);
+  context.fill();
+}
+
+function drawMountainRange(parallax, baseY, color, tileWidth, peaks) {
+  const firstTile = Math.floor((cameraX * parallax) / tileWidth) - 1;
+  const lastTile = firstTile + Math.ceil(VIEW_WIDTH / tileWidth) + 1;
+
+  context.fillStyle = color;
+  for (let tile = firstTile; tile <= lastTile; tile += 1) {
+    const tileX = tile * tileWidth - cameraX * parallax;
+    context.beginPath();
+    context.moveTo(tileX, baseY);
+    for (const [peakX, peakY] of peaks) {
+      context.lineTo(tileX + peakX, peakY);
+    }
+    context.lineTo(tileX + tileWidth, baseY);
+    context.closePath();
+    context.fill();
+  }
+}
+
+function drawBackgroundTree(worldX, baseY, scale, color, style) {
+  const x = worldX - cameraX * 0.48;
+  if (x < -100 || x > VIEW_WIDTH + 100) return;
+
+  context.save();
+  context.translate(x, baseY);
+  context.scale(scale, scale);
+  context.fillStyle = "rgb(65 99 72 / 28%)";
+  context.fillRect(-4, -38, 8, 41);
+  context.fillStyle = color;
+
+  if (style === "tall") {
+    context.beginPath();
+    context.moveTo(0, -88);
+    context.quadraticCurveTo(-35, -57, -22, -32);
+    context.quadraticCurveTo(-9, -38, 0, -29);
+    context.quadraticCurveTo(9, -38, 22, -32);
+    context.quadraticCurveTo(35, -57, 0, -88);
+    context.fill();
+    context.beginPath();
+    context.moveTo(-26, -48);
+    context.quadraticCurveTo(-45, -30, -15, -27);
+    context.quadraticCurveTo(-6, -40, -26, -48);
+    context.moveTo(26, -48);
+    context.quadraticCurveTo(45, -30, 15, -27);
+    context.quadraticCurveTo(6, -40, 26, -48);
+    context.fill();
+  } else {
+    for (const [leafX, leafY, radius] of [
+      [-17, -47, 20], [5, -58, 24], [24, -45, 19], [-3, -36, 22],
+    ]) {
+      context.beginPath();
+      context.arc(leafX, leafY, radius, 0, Math.PI * 2);
+      context.fill();
+    }
+  }
+
+  context.fillStyle = "rgb(230 238 174 / 30%)";
+  context.beginPath();
+  context.arc(-7, -57, 3, 0, Math.PI * 2);
+  context.arc(11, -43, 2.5, 0, Math.PI * 2);
+  context.fill();
+  context.restore();
 }
 
 function drawBackground() {
   const sky = context.createLinearGradient(0, 0, 0, VIEW_HEIGHT);
-  sky.addColorStop(0, "#83d2e8");
-  sky.addColorStop(1, "#e4f5d6");
+  sky.addColorStop(0, "#70c6e1");
+  sky.addColorStop(0.58, "#b8e4df");
+  sky.addColorStop(1, "#f5edc7");
   context.fillStyle = sky;
   context.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
 
-  context.fillStyle = "#ffcf4a";
+  const sunGlow = context.createRadialGradient(790, 78, 12, 790, 78, 105);
+  sunGlow.addColorStop(0, "rgb(255 239 174 / 48%)");
+  sunGlow.addColorStop(1, "rgb(255 239 174 / 0%)");
+  context.fillStyle = sunGlow;
+  context.fillRect(675, 0, 230, 190);
+
+  context.fillStyle = "#ffcf5a";
   context.beginPath();
-  context.arc(790, 78, 35, 0, Math.PI * 2);
+  context.arc(790, 78, 29, 0, Math.PI * 2);
   context.fill();
+  context.fillStyle = "rgb(255 250 210 / 50%)";
+  context.beginPath();
+  context.arc(782, 69, 19, Math.PI, Math.PI * 1.7);
+  context.strokeStyle = "rgb(255 250 210 / 50%)";
+  context.lineWidth = 2;
+  context.stroke();
+
+  drawMountainRange(0.14, 282, "#a9ccd0", 760, [
+    [0, 256], [100, 203], [153, 222], [276, 151], [355, 210],
+    [480, 174], [568, 222], [676, 164], [760, 213],
+  ]);
+  drawMountainRange(0.2, 300, "#92bdba", 670, [
+    [0, 274], [92, 238], [177, 253], [282, 188], [365, 233],
+    [468, 203], [559, 245], [670, 215],
+  ]);
 
   drawCloud(125 - (cameraX * 0.12) % 1120, 76, 1);
   drawCloud(505 - (cameraX * 0.1) % 1120, 118, 0.8);
   drawCloud(900 - (cameraX * 0.08) % 1120, 65, 1.1);
+
+  context.strokeStyle = "rgb(58 111 123 / 42%)";
+  context.lineWidth = 2;
+  for (const bird of [[260, 100], [286, 88], [695, 139], [722, 129]]) {
+    context.beginPath();
+    context.moveTo(bird[0] - 8, bird[1]);
+    context.quadraticCurveTo(bird[0] - 4, bird[1] - 5, bird[0], bird[1]);
+    context.quadraticCurveTo(bird[0] + 4, bird[1] - 5, bird[0] + 8, bird[1]);
+    context.stroke();
+  }
+
+  const trees = [
+    [60, 299, 0.75, "#74a97f", "round"], [270, 298, 0.9, "#72a67d", "tall"],
+    [445, 295, 0.72, "#6da67a", "round"], [650, 301, 0.92, "#79ae82", "round"],
+    [835, 297, 0.72, "#719f79", "tall"], [1010, 299, 0.88, "#78a87c", "round"],
+    [1215, 301, 0.7, "#71a27a", "round"], [1410, 296, 0.95, "#74a87b", "tall"],
+    [1605, 300, 0.78, "#7aad82", "round"], [1800, 298, 0.86, "#6fa17a", "round"],
+    [2010, 301, 0.73, "#76a77b", "tall"], [2200, 297, 0.9, "#75aa7e", "round"],
+    [2410, 300, 0.74, "#70a178", "round"], [2635, 298, 0.9, "#78aa80", "tall"],
+  ];
+  for (const [x, y, scale, color, style] of trees) {
+    drawBackgroundTree(x, y, scale, color, style);
+  }
 
   context.fillStyle = "#a9d8a4";
   context.beginPath();
   context.moveTo(0, 282);
   for (let x = 0; x <= VIEW_WIDTH + 40; x += 40) {
     const worldX = x + cameraX * 0.25;
-    context.lineTo(x, 245 + Math.sin(worldX * 0.006) * 24 + Math.sin(worldX * 0.015) * 10);
+    const ridgeY = 245 + Math.sin(worldX * 0.006) * 24 + Math.sin(worldX * 0.015) * 10;
+    context.lineTo(x, ridgeY);
   }
   context.lineTo(VIEW_WIDTH, VIEW_HEIGHT);
   context.lineTo(0, VIEW_HEIGHT);
   context.closePath();
   context.fill();
+
+  context.strokeStyle = "rgb(244 237 176 / 28%)";
+  context.lineWidth = 3;
+  context.beginPath();
+  for (let x = 0; x <= VIEW_WIDTH + 40; x += 40) {
+    const worldX = x + cameraX * 0.25;
+    const ridgeY = 245 + Math.sin(worldX * 0.006) * 24 + Math.sin(worldX * 0.015) * 10;
+    if (x === 0) context.moveTo(x, ridgeY + 13);
+    else context.lineTo(x, ridgeY + 13);
+  }
+  context.stroke();
 
   context.fillStyle = "#77bd7c";
   context.beginPath();
@@ -207,6 +427,17 @@ function drawBackground() {
   context.lineTo(0, VIEW_HEIGHT);
   context.closePath();
   context.fill();
+
+  context.strokeStyle = "rgb(220 239 164 / 36%)";
+  context.lineWidth = 2;
+  for (let x = -20; x < VIEW_WIDTH + 40; x += 110) {
+    const worldX = x + cameraX * 0.42;
+    const y = 286 + Math.sin(worldX * 0.008) * 13 + 19;
+    context.beginPath();
+    context.moveTo(x, y);
+    context.quadraticCurveTo(x + 22, y - 5, x + 47, y + 1);
+    context.stroke();
+  }
 }
 
 function drawGround() {
@@ -580,15 +811,27 @@ function drawScene() {
     context.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
     context.fillStyle = "#fff";
     context.textAlign = "center";
-    context.font = "800 27px Trebuchet MS, Arial, sans-serif";
+    context.font = '800 27px "Avenir Next", Avenir, Montserrat, "Century Gothic", "Trebuchet MS", Arial, sans-serif';
     context.fillText(
-      gameState === "won" ? "WATER DELIVERED!" : gameState === "lost" ? (lossCause === "health" ? "OUT OF HEARTS!" : "TIME TO HEAD HOME") : "READY FOR THE JOURNEY?",
+      gameState === "won"
+        ? "WATER DELIVERED!"
+        : gameState === "lost"
+          ? lossCause === "health" ? "OUT OF HEARTS!" : lossCause === "goal" ? "VILLAGE NEEDS MORE WATER!" : "TIME TO HEAD HOME"
+          : "READY FOR THE JOURNEY?",
       VIEW_WIDTH / 2,
       VIEW_HEIGHT / 2 - 3,
     );
-    context.font = "600 15px Trebuchet MS, Arial, sans-serif";
+    context.font = '600 15px "Avenir Next", Avenir, Montserrat, "Century Gothic", "Trebuchet MS", Arial, sans-serif';
     context.fillText(
-      gameState === "won" ? "The village welcomes you!" : gameState === "lost" ? (lossCause === "health" ? "Avoid the roaming critters next time." : "Start again and keep collecting.") : "Collect cans and reach the village",
+      gameState === "won"
+        ? "The village welcomes you!"
+        : gameState === "lost"
+          ? lossCause === "health"
+            ? "Avoid the roaming critters next time."
+            : lossCause === "goal"
+              ? `You collected ${score} of ${difficulty.goal} cans.`
+              : "Start again and keep collecting."
+          : `Collect ${difficulty.goal} cans and reach the village`,
       VIEW_WIDTH / 2,
       VIEW_HEIGHT / 2 + 25,
     );
@@ -612,12 +855,23 @@ function collectCans() {
       water += 1;
       scoreOutput.value = String(score);
       updateWaterDisplay();
-      message.textContent = `${score} ${score === 1 ? "can" : "cans"} collected. Keep going to the village!`;
+      levelStatus.textContent = `${difficulty.name.toUpperCase()} · ${score} / ${difficulty.goal} CANS`;
+      showPickupFeedback(score);
+      playSound("collect");
 
-      if (!milestoneReached && score >= CAN_MILESTONE) {
-        milestoneReached = true;
-        message.textContent = `${CAN_MILESTONE} cans collected! The village is closer!`;
-        celebrate();
+      let reachedMilestone = false;
+      while (nextMilestoneIndex < milestones.length && score >= milestones[nextMilestoneIndex].score) {
+        const milestone = milestones[nextMilestoneIndex];
+        message.textContent = milestone.message;
+        nextMilestoneIndex += 1;
+        reachedMilestone = true;
+        updateMilestoneDisplay();
+        playSound("milestone");
+        if (milestone.score === 10 || score === difficulty.goal) celebrate();
+      }
+
+      if (!reachedMilestone) {
+        message.textContent = `${score} ${score === 1 ? "can" : "cans"} collected. Keep going to the village!`;
       }
     }
   }
@@ -630,7 +884,7 @@ function updateEnemies(delta) {
       continue;
     }
 
-    enemy.x += enemy.direction * enemy.speed * delta;
+    enemy.x += enemy.direction * enemy.speed * difficulty.enemySpeed * delta;
     if (enemy.x <= enemy.minX || enemy.x >= enemy.maxX) {
       enemy.x = Math.max(enemy.minX, Math.min(enemy.maxX, enemy.x));
       enemy.direction *= -1;
@@ -670,8 +924,6 @@ function fireWaterGun() {
   }
 
   water -= 1;
-  score = water;
-  scoreOutput.value = String(score);
   updateWaterDisplay();
   waterShotCooldown = WATER_SHOT_COOLDOWN;
   waterShots.push({
@@ -680,7 +932,8 @@ function fireWaterGun() {
     direction: player.facing,
     distance: 0,
   });
-  message.textContent = `Splash! ${water} ${water === 1 ? "can" : "cans"} and ${water === 1 ? "shot" : "shots"} left.`;
+  message.textContent = `Splash! ${water} water ${water === 1 ? "shot" : "shots"} left.`;
+  playSound("splash");
 }
 
 function checkEnemyCollisions() {
@@ -702,6 +955,7 @@ function checkEnemyCollisions() {
     message.textContent = health > 0
       ? `Ouch! A critter got you. ${health} ${health === 1 ? "heart" : "hearts"} left!`
       : "The critters got all your hearts. Try again!";
+    playSound("hurt");
 
     if (health === 0) finishGame(false, "health");
     return;
@@ -778,10 +1032,8 @@ function updatePlayer(delta) {
     player.grounded = true;
     player.jumpsRemaining = MAX_JUMPS;
     water = Math.max(0, water - 2);
-    score = water;
-    scoreOutput.value = String(score);
     updateWaterDisplay();
-    message.textContent = `Whoops! You lost 2 cans. ${water} ${water === 1 ? "can" : "cans"} left—keep going!`;
+    message.textContent = `Whoops! You lost up to 2 water shots. ${water} ${water === 1 ? "shot" : "shots"} left—keep going!`;
   }
 
   checkEnemyCollisions();
@@ -790,7 +1042,7 @@ function updatePlayer(delta) {
   collectCans();
   cameraTargetX = Math.max(0, Math.min(LEVEL_WIDTH - VIEW_WIDTH, player.x - VIEW_WIDTH * 0.35));
 
-  if (player.x > 2530) finishGame(true);
+  if (player.x > 2530) finishGame(score >= difficulty.goal, score >= difficulty.goal ? "time" : "goal");
 }
 
 function frame(timestamp) {
@@ -833,32 +1085,41 @@ function finishGame(won, cause = "time") {
   keys.clear();
   touchDirections.clear();
   startButton.disabled = false;
+  difficultySelect.disabled = false;
   startButton.textContent = won ? "Play again" : "Try again";
   message.textContent = won
     ? `You delivered ${score} ${score === 1 ? "can" : "cans"} to the village!`
     : cause === "health"
       ? `You lost all your hearts. You collected ${score} cans—try again!`
+      : cause === "goal"
+        ? `The village needs ${difficulty.goal} cans. You brought ${score}—collect more and try again!`
       : `Time ran out. You collected ${score} cans—try again to reach the village!`;
+  playSound(won ? "win" : "lose");
   if (won) celebrate();
 }
 
 function startGame() {
   if (gameState === "playing") return;
+  difficulty = DIFFICULTIES[difficultySelect.value];
   window.clearInterval(timerInterval);
   keys.clear();
   touchDirections.clear();
   resetLevel();
   score = 0;
   lossCause = "time";
-  timeLeft = ROUND_LENGTH;
-  milestoneReached = false;
+  timeLeft = difficulty.time;
+  nextMilestoneIndex = 0;
   scoreOutput.value = "0";
+  updateMilestoneDisplay();
+  updateDifficultyDisplay();
   timerOutput.value = String(timeLeft);
   timerOutput.setAttribute("aria-label", `${timeLeft} seconds remaining`);
   gameState = "playing";
   startButton.disabled = true;
   startButton.textContent = "On the way…";
-  message.textContent = "Collect the water cans and find a safe path to the village!";
+  difficultySelect.disabled = true;
+  message.textContent = `Collect ${difficulty.goal} cans and find a safe path to the village!`;
+  playSound("start");
 
   timerInterval = window.setInterval(() => {
     timeLeft -= 1;
@@ -872,17 +1133,21 @@ function resetGame() {
   window.clearInterval(timerInterval);
   keys.clear();
   touchDirections.clear();
+  difficulty = DIFFICULTIES[difficultySelect.value];
   resetLevel();
   score = 0;
   lossCause = "time";
-  timeLeft = ROUND_LENGTH;
-  milestoneReached = false;
+  timeLeft = difficulty.time;
+  nextMilestoneIndex = 0;
   scoreOutput.value = "0";
-  timerOutput.value = String(ROUND_LENGTH);
-  timerOutput.setAttribute("aria-label", `${ROUND_LENGTH} seconds remaining`);
+  updateMilestoneDisplay();
+  updateDifficultyDisplay();
+  timerOutput.value = String(timeLeft);
+  timerOutput.setAttribute("aria-label", `${timeLeft} seconds remaining`);
   gameState = "ready";
   startButton.disabled = false;
   startButton.textContent = "Start game";
+  difficultySelect.disabled = false;
   message.textContent = "Ready for the journey? Collect water and reach the village!";
   confetti.replaceChildren();
 }
@@ -948,7 +1213,7 @@ function bindTouchButton(buttonId, direction) {
 
 document.addEventListener("keydown", (event) => {
   if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space"].includes(event.code)) event.preventDefault();
-  if (!event.repeat && ["KeyF", "KeyX"].includes(event.code)) fireWaterGun();
+  if (!event.repeat && ["ShiftLeft", "ShiftRight", "KeyF", "KeyX"].includes(event.code)) fireWaterGun();
   if (!event.repeat && ["ArrowLeft", "KeyA"].includes(event.code)) tapDirection("left");
   if (!event.repeat && ["ArrowRight", "KeyD"].includes(event.code)) tapDirection("right");
   keys.add(event.code);
@@ -981,9 +1246,12 @@ document.querySelector("#fire-button").addEventListener("pointerdown", (event) =
 document.querySelector("#fire-button").addEventListener("contextmenu", (event) => event.preventDefault());
 startButton.addEventListener("click", startGame);
 resetButton.addEventListener("click", resetGame);
+difficultySelect.addEventListener("change", resetGame);
 window.addEventListener("resize", resizeCanvas);
 
 resetLevel();
+updateMilestoneDisplay();
+updateDifficultyDisplay();
 resizeCanvas();
 drawScene();
 animationFrame = window.requestAnimationFrame(frame);

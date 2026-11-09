@@ -1,6 +1,6 @@
 :root {
   color-scheme: light;
-  font-family: "Trebuchet MS", Arial, sans-serif;
+  font-family: "Avenir Next", Avenir, Montserrat, "Century Gothic", "Trebuchet MS", Arial, sans-serif;
   color: #171717;
   background: #f7f5ef;
   font-synthesis: none;
@@ -79,6 +79,59 @@ h1 {
   gap: 10px;
   max-width: 760px;
   margin: 0 auto;
+}
+
+.game-options {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  max-width: 760px;
+  margin: 16px auto 0;
+}
+
+.difficulty-control {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.difficulty-control .stat-label {
+  grid-column: 1;
+}
+
+#difficulty-select {
+  min-height: 38px;
+  padding: 6px 32px 6px 10px;
+  border: 1.5px solid var(--ink);
+  border-radius: 9px;
+  background: #fffdf5;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 800;
+}
+
+.difficulty-details {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.sound-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.84rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.sound-toggle input {
+  width: 18px;
+  height: 18px;
+  accent-color: #278b9b;
 }
 
 .stat {
@@ -208,6 +261,55 @@ h1 {
   text-align: center;
 }
 
+.mission-note {
+  max-width: 760px;
+  margin: 22px auto 0;
+  padding: 15px 18px;
+  border: 1.5px solid #d5cfbd;
+  border-radius: 12px;
+  background: #fffdf5;
+  text-align: center;
+}
+
+.mission-note p {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.mission-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 20px;
+  margin-top: 9px;
+}
+
+.mission-links a {
+  color: #155e66;
+  font-size: 0.88rem;
+  font-weight: 900;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+
+.mission-links a:hover {
+  color: #0e4248;
+}
+
+.mission-links a:focus-visible,
+#difficulty-select:focus-visible,
+.sound-toggle input:focus-visible {
+  outline: 3px solid #2370a5;
+  outline-offset: 3px;
+}
+
+.mission-note .mission-disclaimer {
+  margin-top: 9px;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
 .level-frame {
   position: relative;
   overflow: hidden;
@@ -224,6 +326,39 @@ h1 {
   height: auto;
   aspect-ratio: 16 / 7;
   touch-action: none;
+}
+
+.pickup-feedback {
+  position: absolute;
+  z-index: 1;
+  bottom: 13px;
+  left: 13px;
+  display: flex;
+  max-width: calc(100% - 26px);
+  pointer-events: none;
+}
+
+.pickup-notice {
+  padding: 8px 12px;
+  border: 1.5px solid var(--ink);
+  border-radius: 999px;
+  background: #fffdf5;
+  box-shadow: 0 2px 0 rgb(23 23 23 / 35%);
+  color: #155e66;
+  font-size: 0.78rem;
+  font-weight: 900;
+  animation: pickup-pop 180ms ease-out;
+}
+
+@keyframes pickup-pop {
+  from {
+    opacity: 0;
+    transform: translateY(5px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .level-hud {
@@ -412,6 +547,25 @@ kbd {
 
   .stat-value {
     font-size: 1.45rem;
+  }
+
+  .game-options {
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .difficulty-control {
+    grid-template-columns: 1fr;
+  }
+
+  .difficulty-control .stat-label,
+  .difficulty-details {
+    grid-column: 1;
+  }
+
+  .mission-note {
+    padding: 13px 10px;
   }
 
   .level-frame {
